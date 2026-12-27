@@ -1,7 +1,7 @@
 'use strict';
 /* Bilingual: HSK flashcards. Everything runs and is saved on this device. */
 const { fsrs, createEmptyCard, Rating, State } = window.FSRS;
-const LEVEL_FILES = [1, 2, 3, 4].map(n => `cards/hsk${n}.json`);
+const LEVEL_FILES = ['hsk1', 'hsk2', 'hsk3', 'hsk4', 'niche'].map(n => `cards/${n}.json`);
 const DAY = 864e5;
 const NEW_DAY_HOUR = 4;               // a study day starts at 4 am, not midnight
 const scheduler = fsrs({ request_retention: 0.9, maximum_interval: 365, enable_fuzz: true });
@@ -46,8 +46,8 @@ const dayKey = () => { const d = dayStart(); return `${d.getFullYear()}-${d.getM
 function rollDay() { if (meta.day !== dayKey()) { meta.day = dayKey(); meta.newToday = 0; meta.doneToday = 0; } }
 
 /* ---------- choosing cards ---------- */
-// A phrase is only introduced once its character has been learned.
-const unlocked = c => c.t === 'char' || progress.get(c.of)?.state === State.Review;
+// A sentence is only introduced once its character or word has been learned.
+const unlocked = c => c.t !== 'phrase' || progress.get(c.of)?.state === State.Review;
 function pile(cards) {
   rollDay();
   const now = Date.now(), end = dayEnd().getTime(), learning = [], review = [], fresh = [];
@@ -107,7 +107,7 @@ function speak(text) {               // the phone's own Chinese voice
 }
 function say(c, what) {
   const k = c.id.slice(2);
-  if (c.t === 'phrase') return speak(c.zh);
+  if (c.t !== 'char') return speak(c.zh);
   if (what === 'word') return playClip('w-' + k) || speak(c.w[0]);
   // Characters with no tone of their own, such as 么, are heard inside their word.
   return playClip('c-' + k) || playClip('w-' + k) || speak(c.w[0]);
@@ -168,16 +168,20 @@ function draw(entering) {
   }
   const speaker = (act, label) => `<button class="say" data-act="${act}" aria-label="${label}">${SPEAKER}</button>`;
   const char = c.t === 'char';
-  const zh = char ? `<div class="square">${GRID}<b lang="zh-Hans">${c.zh}</b></div>` : `<p class="sentence" lang="zh-Hans">${c.zh}</p>`;
+  // Short words sit in a row of practice squares; longer sayings are set as a line of text.
+  const zh = char ? `<div class="square">${GRID}<b lang="zh-Hans">${c.zh}</b></div>`
+    : c.t === 'word' && c.zh.length <= 4 ? `<div class="squares" lang="zh-Hans" role="img" aria-label="${c.zh}">${[...c.zh].map(x => `<div class="square">${GRID}<b>${x}</b></div>`).join('')}</div>`
+    : `<p class="sentence" lang="zh-Hans">${c.zh}</p>`;
   const back = !s.shown ? '' : `<div class="answer">
       <div class="pinyin"><span>${esc(c.py)}</span>${speaker('say', 'Hear it')}</div>
       <p class="meaning">${esc(c.en)}</p>
+      ${c.note ? `<p class="usage">${esc(c.note)}</p>` : ''}
       ${c.w ? `<div class="word"><div class="pinyin"><span lang="zh-Hans">${c.w[0]}</span>${speaker('sayword', 'Hear the example word')}</div><p>${esc(c.w[1])}</p><p>${esc(c.w[2])}</p></div>` : ''}</div>`;
   const foot = !s.shown ? '<button class="primary" data-act="flip">Flip</button>'
     : `<div class="rates">${RATES.map(x => `<button class="rate ${x.cls || ''}" data-rate="${x.r}">${x.name}<span>${gap(s.options[x.r].card.due, s.options.now)}</span></button>`).join('')}</div>`;
   const flagged = !!meta.flags[c.id];
   app.innerHTML = `<div class="study">${bar}
-    <div class="card ${entering ? 'in' : ''} ${c.t}"><div class="face">${zh}${back}</div></div>
+    <div class="card ${entering ? 'in' : ''} t-${c.t}"><div class="face">${zh}${back}</div></div>
     <div class="foot">${foot}<div class="tools"><button class="text-btn" data-act="undo" ${s.undo ? '' : 'disabled style="visibility:hidden"'}>Undo</button>
       <button class="text-btn" data-act="flip" ${s.shown ? '' : 'style="visibility:hidden" disabled'}>Flip back</button>
       <button class="text-btn ${flagged ? 'on' : ''}" data-act="flag" aria-pressed="${flagged}">${flagged ? 'Reported' : 'Report a mistake'}</button></div></div></div>`;
@@ -263,7 +267,7 @@ function settings() {
       <p>Your progress lives only on this phone. Deleting the app, or clearing Safari's website data, can erase it. A backup saved to Files brings it back.</p></section>
     <section class="group"><h2>Reported cards</h2>
       ${flags.length ? flags.map(c => `<div class="row flagged"><span lang="zh-Hans">${c.zh}</span><button class="text-btn" data-unflag="${c.id}">Remove</button></div>`).join('') + '<button class="row" data-act="copyflags"><span class="link">Copy the list</span></button>' : '<p>None yet. Tap "Report a mistake" on any card that looks wrong.</p>'}</section>
-    <section class="group"><h2>Sources</h2><p>Characters, words and levels follow the official HSK 3.0 syllabus. Scheduling uses the open-source FSRS method (ts-fsrs, MIT licence). Meanings and sentences were written for this app.</p><p>Character and word recordings: <a href="https://github.com/hugolpz/audio-cmn">Audio-CMN</a> by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Sentences, and words with no recording, use this phone's own Chinese voice.</p></section>
+    <section class="group"><h2>Sources</h2><p>Characters, words and levels follow the official HSK 3.0 syllabus. Niche words are extras from outside it. Scheduling uses the open-source FSRS method (ts-fsrs, MIT licence). Meanings and sentences were written for this app.</p><p>Character and word recordings: <a href="https://github.com/hugolpz/audio-cmn">Audio-CMN</a> by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Sentences, and words with no recording, use this phone's own Chinese voice.</p></section>
     <input type="file" accept=".json,application/json" hidden id="file"></div>`;
   $('#file').onchange = e => { const f = e.target.files[0]; if (f) restore(f); };
   scrollTo(0, 0);
