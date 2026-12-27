@@ -1,6 +1,6 @@
 // Saves the whole app on the phone so it opens with no internet.
 // Change VERSION whenever any file changes, so phones pick up the update.
-const VERSION = '2026-12-28.2';
+const VERSION = '2026-12-28.3';
 const CACHE = 'bilingual-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'fsrs.js', 'manifest.webmanifest',
   'cards/hsk1.json', 'cards/hsk2.json', 'cards/hsk3.json', 'cards/hsk4.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];

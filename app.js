@@ -238,6 +238,16 @@ async function undo() {
 const saveMeta = () => write(st => st('meta').put(meta, 'meta')).catch(() => toast('Could not save that change'));
 
 /* ---------- settings and backup ---------- */
+const PACES = [0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200];
+// Simulated with this app's own scheduler: by the second week, each unfamiliar
+// card a day means about 7 reviews a day. Each one you already know and rate Easy means up to 2.
+function paceNote() {
+  const n = meta.newPerDay, f = x => x.toLocaleString('en-AU');
+  if (!n) return 'No new cards. You will only see cards that are due for review.';
+  const load = `If these are new to you, expect about ${f(n * 7)} reviews a day by the second week.`;
+  if (n <= 20) return load;
+  return `${load} This pace suits cards you already know and can rate Easy, which need up to ${f(n * 2)}. For unfamiliar characters, 10 to 20 a day is easier to keep up.`;
+}
 function settings() {
   view = 'settings'; session = null;
   const flags = Object.keys(meta.flags).map(id => byId.get(id)).filter(Boolean);
@@ -245,8 +255,8 @@ function settings() {
   app.innerHTML = `<div class="page">
     <header class="top"><h1>Settings</h1><button class="text-btn" data-go="home">Done</button></header>
     <section class="group"><h2>Study</h2>
-      <div class="row"><span id="npd">New cards a day</span><span class="step" role="group" aria-labelledby="npd"><button data-step="-5" aria-label="Fewer">−</button><output>${meta.newPerDay}</output><button data-step="5" aria-label="More">+</button></span></div>
-      <p>Each new card comes back several times in its first week, so 10 a day soon means about 60 to 80 reviews.</p></section>
+      <div class="row"><span id="npd">New cards a day</span><span class="step" role="group" aria-labelledby="npd"><button data-step="down" aria-label="Fewer">−</button><output>${meta.newPerDay}</output><button data-step="up" aria-label="More">+</button></span></div>
+      <p id="pace" aria-live="polite">${paceNote()}</p></section>
     <section class="group"><h2>Backup</h2>
       <button class="row" data-act="backup"><span class="link">Back up progress</span><span class="val">Last: ${last}</span></button>
       <button class="row" data-act="restore"><span class="link">Restore from a backup</span></button>
@@ -299,7 +309,11 @@ document.addEventListener('click', e => {
   if (d.study) return study(d.study);
   if (d.level) { openLevel = openLevel === d.level ? null : d.level; const y = scrollY; home(); scrollTo(0, y); return; }
   if (d.rate) return rate(+d.rate);
-  if (d.step) { meta.newPerDay = Math.min(50, Math.max(0, meta.newPerDay + +d.step)); saveMeta(); $('output').textContent = meta.newPerDay; return; }
+  if (d.step) {
+    const n = meta.newPerDay;
+    meta.newPerDay = d.step === 'up' ? PACES.find(p => p > n) ?? n : PACES.findLast(p => p < n) ?? n;
+    saveMeta(); $('output').textContent = meta.newPerDay; $('#pace').textContent = paceNote(); return;
+  }
   if (d.unflag) { delete meta.flags[d.unflag]; saveMeta(); return settings(); }
   const act = {
     flip, undo, backup, say: () => say(session.card), sayword: () => say(session.card, 'word'), restore: () => $('#file').click(),
