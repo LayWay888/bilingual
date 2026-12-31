@@ -131,3 +131,24 @@ button { background: none; border: 0; padding: 0; text-align: left; cursor: poin
 .t-word .pinyin { font-size: 23px; }
 .pinyin span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-height: 660px) { .t-phrase .face { padding-top: 8dvh; } }
+
+/* timed practice */
+.timed { margin-top: 30px; }
+.timed h2 { font-size: 17px; font-weight: 600; }
+.timed p { color: var(--soft); font-size: 15px; margin-top: 2px; }
+.times { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 14px; }
+.times button { min-height: 52px; border: 1.5px solid var(--ink); border-radius: 14px; text-align: center; font-weight: 600; transition: transform .15s var(--ease), background .15s; }
+.times button:active { transform: scale(.97); background: var(--press); }
+.clock { color: var(--ink); min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+.study .track.time i { transition: transform .25s linear; }
+.done dl { margin: 26px auto 0; width: min(280px, 100%); text-align: left; }
+.done dl div { display: flex; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--line); }
+.done dt { color: var(--soft); }
+.done dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.row b { font-weight: 600; }
+
+/* a word card's example sentence */
+.example { display: block; }
+.example .zh { color: var(--ink); font-size: 23px; line-height: 1.45; }
+.t-word .example .pinyin { font-size: 17px; margin-top: 4px; }
+.example .pinyin + p { margin-top: 4px; }

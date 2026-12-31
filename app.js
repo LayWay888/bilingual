@@ -1,10 +1,17 @@
 'use strict';
 /* Bilingual: HSK flashcards. Everything runs and is saved on this device. */
 const { fsrs, createEmptyCard, Rating, State } = window.FSRS;
-const LEVEL_FILES = ['hsk1', 'hsk2', 'hsk3', 'hsk4', 'niche'].map(n => `cards/${n}.json`);
+const LEVEL_FILES = ['hsk1', 'hsk2', 'hsk3', 'hsk4', 'hsk5', 'niche'].map(n => `cards/${n}.json`);
 const DAY = 864e5;
 const NEW_DAY_HOUR = 4;               // a study day starts at 4 am, not midnight
-const scheduler = fsrs({ request_retention: 0.9, maximum_interval: 365, enable_fuzz: true });
+// The exam covers HSK 1 to 4. Chosen by simulating the time up to the exam at 15 to 45 minutes a day,
+// for typical and slower learners: aim to remember 90% while there are still new exam cards to meet,
+// then 95% to hold on to them all. Higher levels are open-ended, where 85% teaches the most.
+const EXAM = ['hsk1', 'hsk2', 'hsk3', 'hsk4'], EXAM_OVER = new Date(2027, 11, 12);
+const MEET = 0.9, HOLD = 0.95, BEYOND = 0.85;
+const schedulers = Object.fromEntries([MEET, HOLD, BEYOND].map(t => [t, fsrs({
+  request_retention: t, maximum_interval: 365, enable_fuzz: true, learning_steps: ['10m'], relearning_steps: ['10m'] })]));
+const MIN = 6e4, TIMES = [15, 30, 45], DAY_LIMIT = 45 * MIN;   // timed practice
 const RATES = [
   { r: Rating.Again, name: 'Unknown' }, { r: Rating.Hard, name: 'Hard' },
   { r: Rating.Good, name: 'Good', cls: 'good' }, { r: Rating.Easy, name: 'Easy' }];
@@ -39,40 +46,65 @@ const readAll = store => new Promise((ok, no) => {
 
 /* ---------- state ---------- */
 let levels = [], byId = new Map(), progress = new Map();
-let meta = { newPerDay: 10, day: '', newToday: 0, doneToday: 0, flags: {}, lastBackup: 0, firstUse: 0 };
+let meta = { newPerDay: 10, day: '', newToday: 0, doneToday: 0, timedToday: 0, flags: {}, lastBackup: 0, firstUse: 0 };
 const dayStart = (d = new Date()) => { const x = new Date(d); if (x.getHours() < NEW_DAY_HOUR) x.setDate(x.getDate() - 1); x.setHours(NEW_DAY_HOUR, 0, 0, 0); return x; };
 const dayEnd = () => { const x = dayStart(); x.setDate(x.getDate() + 1); return x; };
 const dayKey = () => { const d = dayStart(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
-function rollDay() { if (meta.day !== dayKey()) { meta.day = dayKey(); meta.newToday = 0; meta.doneToday = 0; } }
+function rollDay() { if (meta.day !== dayKey()) { meta.day = dayKey(); meta.newToday = 0; meta.doneToday = 0; meta.timedToday = 0; } }
 
 /* ---------- choosing cards ---------- */
-// A sentence is only introduced once its character or word has been learned.
-const unlocked = c => c.t !== 'phrase' || progress.get(c.of)?.state === State.Review;
-function pile(cards) {
+const isKnown = c => progress.get(c.id)?.state === State.Review;
+let studyOrder = [], examCards = [];
+// Main study goes level by level, taking one card from each topic in turn, because look-alike
+// topics learned in one block are easier to mix up. Niche words use only HSK 1 to 4 characters,
+// so they come after HSK 4.
+function planOrder() {
+  const rank = id => id === 'niche' ? 4.5 : +id.slice(3);
+  studyOrder = [...levels].sort((a, b) => rank(a.id) - rank(b.id)).flatMap(l =>
+    l.decks.flatMap((d, n) => d.cards.map((c, i) => ({ c, i, n }))).sort((a, b) => a.i - b.i || a.n - b.n).map(x => x.c));
+  levels.forEach(l => l.decks.forEach(d => d.cards.forEach(c => { c.exam = EXAM.includes(l.id); byId.set(c.id, c); })));
+  examCards = studyOrder.filter(c => c.exam);
+}
+const examAhead = () => Date.now() < EXAM_OVER;
+function schedulerFor(c) {
+  if (!c.exam) return schedulers[BEYOND];
+  return schedulers[examAhead() && examCards.every(x => progress.has(x.id)) ? HOLD : MEET];
+}
+// A sentence is introduced on a later day than its character, so the two are spaced apart.
+function unlocked(c, main) {
+  if (c.t === 'phrase') { const p = progress.get(c.of); return p?.state === State.Review && +p.last_review < +dayStart(); }
+  // In main study an HSK word waits until you know its characters. Opening its deck shows it straight away.
+  if (main && c.ex) return [...c.zh].every(x => { const k = byId.get('c-' + x); return !k || isKnown(k); });
+  return true;
+}
+function pile(cards, timed) {
   rollDay();
-  const now = Date.now(), end = dayEnd().getTime(), learning = [], review = [], fresh = [];
+  const now = Date.now(), end = dayEnd().getTime(), main = cards === studyOrder, learning = [], review = [], fresh = [];
   for (const c of cards) {
     const p = progress.get(c.id);
-    if (!p) { if (unlocked(c)) fresh.push(c); }
+    if (!p) { if (unlocked(c, main)) fresh.push(c); }
     else if (p.state === State.Learning || p.state === State.Relearning) { if (+p.due < end) learning.push(c); }
     else if (+p.due < end) review.push(c);
   }
   const by = (a, b) => progress.get(a.id).due - progress.get(b.id).due;
-  learning.sort(by); review.sort(by);
-  const room = Math.max(0, meta.newPerDay - meta.newToday);
+  learning.sort(by);
+  const first = examAhead() ? c => c.exam ? 0 : 1 : () => 0;      // if time is short, exam cards are reviewed first
+  review.sort((a, b) => first(a) - first(b) || by(a, b));
+  const room = timed ? Infinity : Math.max(0, meta.newPerDay - meta.newToday);
   return { now, learning, review, fresh: fresh.slice(0, room), total: learning.length + review.length + Math.min(room, fresh.length) };
 }
-function nextCard(cards, lastId) {
-  const p = pile(cards);
+function nextCard(cards, lastId, timed) {
+  const p = pile(cards, timed);
   const ready = p.learning.filter(c => +progress.get(c.id).due <= p.now);
   if (ready.length) return ready[0];
-  // Mix new cards in among reviews, one in every four.
-  if (p.fresh.length && (!p.review.length || meta.doneToday % 4 === 3)) return p.fresh[0];
+  // Exam cards: one new card for every four, even when reviews are waiting. Higher levels and
+  // niche words: reviews first, so new cards never pile up on top of overdue ones.
+  const mix = p.fresh[0]?.exam && meta.doneToday % 4 === 3;
+  if (p.fresh.length && (!p.review.length || mix)) return p.fresh[0];
   if (p.review.length) return p.review[0];
   // Nothing else left: bring a card you are still learning forward rather than make you wait.
   return p.learning.find(c => c.id !== lastId) || p.learning[0] || null;
 }
-const allCards = () => levels.flatMap(l => l.decks.flatMap(d => d.cards));
 
 /* ---------- small helpers ---------- */
 function gap(due, now) {
@@ -87,14 +119,17 @@ function gap(due, now) {
 let toastTimer;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
 // Recordings by native speakers. They load once, then play with no internet.
-let clips = null, clipIndex = {}, clipUrl;
+// Two packs, so adding recordings never means downloading the first pack again.
+let packs = [], clipIndex = {}, clipUrl;
 const player = new Audio();
-const loadClips = () => Promise.all([fetch('audio/clips.json').then(r => r.json()), fetch('audio/clips.bin').then(r => r.blob())])
-  .then(([i, b]) => { clipIndex = i; clips = b; }).catch(() => {});
+const getFile = (f, as) => fetch('audio/' + f).then(r => { if (!r.ok) throw 0; return r[as](); });
+const loadClips = () => Promise.all([
+  Promise.all([getFile('clips.json', 'json'), getFile('clips.bin', 'blob')]).then(([i, b]) => { packs[0] = b; clipIndex = { ...i, ...clipIndex }; }).catch(() => {}),
+  Promise.all([getFile('more.json', 'json'), getFile('more.bin', 'blob')]).then(([i, b]) => { packs[1] = b; clipIndex = { ...clipIndex, ...i }; }).catch(() => {})]);
 function playClip(key) {
-  const at = clips && clipIndex[key]; if (!at) return false;
+  const at = clipIndex[key], pack = at && packs[at[2] || 0]; if (!pack) return false;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
-  URL.revokeObjectURL(clipUrl); clipUrl = URL.createObjectURL(clips.slice(at[0], at[0] + at[1], 'audio/mpeg'));
+  URL.revokeObjectURL(clipUrl); clipUrl = URL.createObjectURL(pack.slice(at[0], at[0] + at[1], 'audio/mpeg'));
   player.src = clipUrl; player.play().catch(() => toast('Tap again to hear it'));
   return true;
 }
@@ -107,6 +142,8 @@ function speak(text) {               // the phone's own Chinese voice
 }
 function say(c, what) {
   const k = c.id.slice(2);
+  if (what === 'example') return speak(c.ex[0]);
+  if (c.t === 'word') return playClip('n-' + k) || speak(c.zh);
   if (c.t !== 'char') return speak(c.zh);
   if (what === 'word') return playClip('w-' + k) || speak(c.w[0]);
   // Characters with no tone of their own, such as 么, are heard inside their word.
@@ -117,15 +154,21 @@ const GRID = '<svg viewBox="0 0 100 100" aria-hidden="true"><line x1="50" y1="0"
 
 /* ---------- home ---------- */
 let view = 'home', openLevel, offlineNote = '';
-const isKnown = c => progress.get(c.id)?.state === State.Review;
+// Timed choices for today. Never more than 45 minutes a day in total.
+function timeLeft() { rollDay(); return Math.max(0, DAY_LIMIT - (meta.timedToday || 0)); }
+function timeChoices() {
+  const left = Math.floor(timeLeft() / MIN + 1e-6), list = TIMES.filter(m => m <= left);
+  if (left >= 1 && !list.includes(left)) list.push(left);
+  return list;
+}
 function home() {
-  view = 'home'; session = null;
+  keepTime(); view = 'home'; session = null;
   if (openLevel === undefined) openLevel = (levels.find(l => l.decks.some(d => d.cards.some(c => !isKnown(c)))) || levels[0]).id;
-  const p = pile(allCards());
+  const p = pile(studyOrder);
   const parts = [];
   if (p.review.length + p.learning.length) parts.push(`${p.review.length + p.learning.length} to review`);
   if (p.fresh.length) parts.push(`${p.fresh.length} new`);
-  const seen = progress.size > 0;
+  const seen = progress.size > 0, times = timeChoices();
   const stale = seen && Date.now() - (meta.lastBackup || meta.firstUse) > 7 * DAY;
   app.innerHTML = `<div class="page">
     <header class="top"><h1>Bilingual</h1><button class="text-btn" data-go="settings">Settings</button></header>
@@ -133,6 +176,8 @@ function home() {
       <p class="count">${p.total ? plural(p.total, 'card') + ' for today' : 'All done for today'}</p>
       <p class="detail">${p.total ? parts.join(', ') : `${plural(meta.doneToday, 'review')} finished. New cards arrive tomorrow.`}</p>
       <button class="primary" data-study="all" ${p.total ? '' : 'disabled'}>${p.total ? 'Study' : 'Nothing due'}</button>
+      <div class="timed"><h2>Timed practice</h2><p>${times.length ? `A mix of reviews and new cards until time is up. ${plural(Math.floor(timeLeft() / MIN + 1e-6), 'minute')} left today.` : 'You have used your 45 minutes for today.'}</p>
+      ${times.length ? `<div class="times">${times.map(m => `<button data-timed="${m}">${m} min</button>`).join('')}</div>` : ''}</div>
     </section>
     ${levels.map(l => {
       const cs = l.decks.flatMap(d => d.cards), known = cs.filter(isKnown).length, open = openLevel === l.id;
@@ -150,21 +195,58 @@ function home() {
 
 /* ---------- study ---------- */
 let session = null;
-function study(id) {
-  const cards = id === 'all' ? allCards() : levels.flatMap(l => l.decks).find(d => d.id === id).cards;
-  view = 'study'; session = { cards, card: null, shown: false, done: 0, undo: null };
+function study(id, minutes) {
+  const cards = id === 'all' ? studyOrder : levels.flatMap(l => l.decks).find(d => d.id === id).cards;
+  view = 'study'; session = { cards, card: null, shown: false, done: 0, undo: null, fresh: 0, reviews: 0, recalled: 0 };
+  if (minutes) session.clock = { total: minutes * MIN, used: 0, saved: 0, last: performance.now(), paused: false };
   advance();
 }
-function advance(lastId) { session.card = nextCard(session.cards, lastId); session.shown = false; session.options = null; draw(true); }
+function advance(lastId) {
+  const s = session, t = s.clock;
+  s.over = !!t && t.used >= t.total;
+  s.card = s.over ? null : nextCard(s.cards, lastId, !!t); s.shown = false; s.options = null; draw(true);
+}
+
+/* ---------- timed practice ---------- */
+const running = () => { const t = session?.clock; return view === 'study' && t && session.card && !t.paused && !document.hidden ? t : null; };
+const clockText = t => { const x = Math.ceil(Math.max(0, t.total - t.used) / 1000); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+function tick() {
+  const t = session?.clock; if (!t) return;
+  const now = performance.now(), gone = now - t.last; t.last = now;
+  if (!running()) return;
+  t.used = Math.min(t.total, t.used + (gone > 5000 ? 1000 : gone));     // a long gap means the phone was asleep
+  const out = $('.clock'); if (!out) return;
+  const text = t.used >= t.total ? 'Last card' : clockText(t); if (out.textContent !== text) out.textContent = text;
+  $('.track i').style.transform = `scaleX(${t.used / t.total})`;
+}
+setInterval(tick, 250);
+// Adds the time used so far to today's total.
+function countTime() { const t = session?.clock; if (!t) return false; tick(); rollDay(); const d = t.used - t.saved; t.saved = t.used; meta.timedToday = Math.min(DAY_LIMIT, (meta.timedToday || 0) + d); return d > 0; }
+function keepTime() { if (countTime()) saveMeta(); }
+function pause(on) { const t = session?.clock; if (!t || !session.card) return; keepTime(); t.paused = on; t.last = performance.now(); draw(false); }
+
+function summary(s, left) {
+  const t = s.clock, mins = t && Math.max(1, Math.round(t.used / MIN));
+  const rows = [['New cards', s.fresh], ['Reviews', s.reviews], ...(s.reviews ? [['Remembered', Math.round(100 * s.recalled / s.reviews) + '%']] : [])];
+  return `<div class="done"><h2>${s.over ? "Time's up" : "That's everything for now"}</h2>
+    <p>${t ? `${plural(mins, 'minute')} of practice.` : `${plural(s.done, 'card')} in this session.`}${s.over && left ? ` ${plural(left, 'card')} still waiting for you, and they come first next time.` : ''}</p>
+    ${s.done ? `<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</div>`;
+}
 function draw(entering) {
-  const s = session, c = s.card, left = pile(s.cards).total;
+  const s = session, c = s.card, t = s.clock, p = pile(s.cards), left = p.total;
+  const part = t ? t.used / t.total : s.done + left ? s.done / (s.done + left) : 1;
   const bar = `<div class="bar"><button class="text-btn" data-go="home">Close</button>
-    <div class="track" role="progressbar" aria-label="Session progress" aria-valuemin="0" aria-valuemax="${s.done + left}" aria-valuenow="${s.done}"><i style="transform:scaleX(${s.done + left ? s.done / (s.done + left) : 1})"></i></div>
-    <span class="left" aria-label="${left} left">${left}</span></div>`;
+    <div class="track ${t ? 'time' : ''}" role="progressbar" aria-label="${t ? 'Time used' : 'Session progress'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(part * 100)}"><i style="transform:scaleX(${part})"></i></div>
+    ${t ? (c ? `<button class="text-btn clock" data-act="pause" aria-label="Pause the timer">${t.used >= t.total ? 'Last card' : clockText(t)}</button>` : '') : `<span class="left" aria-label="${left} left">${left}</span>`}</div>`;
   if (!c) {
-    app.innerHTML = `<div class="study">${bar}<div class="done"><h2>That's everything for now</h2><p>${plural(s.done, 'review')} in this session.</p></div>
+    if (t) keepTime();
+    app.innerHTML = `<div class="study">${bar}${summary(s, p.review.length + p.learning.length)}
       <div class="foot"><button class="primary" data-go="home">Back to decks</button><div class="tools"><button class="text-btn" data-act="undo" ${s.undo ? '' : 'hidden'}>Undo</button></div></div></div>`;
     return;
+  }
+  if (t?.paused) {
+    app.innerHTML = `<div class="study">${bar}<div class="done"><h2>Paused</h2><p>${clockText(t)} left</p></div><div class="foot"><button class="primary" data-act="resume">Resume</button><div class="tools"></div></div></div>`;
+    $('.clock').disabled = true; return;
   }
   const speaker = (act, label) => `<button class="say" data-act="${act}" aria-label="${label}">${SPEAKER}</button>`;
   const char = c.t === 'char';
@@ -176,6 +258,7 @@ function draw(entering) {
       <div class="pinyin"><span>${esc(c.py)}</span>${speaker('say', 'Hear it')}</div>
       <p class="meaning">${esc(c.en)}</p>
       ${c.note ? `<p class="usage">${esc(c.note)}</p>` : ''}
+      ${c.ex ? `<div class="word example"><p class="zh" lang="zh-Hans">${c.ex[0]}</p><div class="pinyin"><span>${esc(c.ex[1])}</span>${speaker('sayexample', 'Hear the example sentence')}</div><p>${esc(c.ex[2])}</p></div>` : ''}
       ${c.w ? `<div class="word"><div class="pinyin"><span lang="zh-Hans">${c.w[0]}</span>${speaker('sayword', 'Hear the example word')}</div><p>${esc(c.w[1])}</p><p>${esc(c.w[2])}</p></div>` : ''}</div>`;
   const foot = !s.shown ? '<button class="primary" data-act="flip">Flip</button>'
     : `<div class="rates">${RATES.map(x => `<button class="rate ${x.cls || ''}" data-rate="${x.r}">${x.name}<span>${gap(s.options[x.r].card.due, s.options.now)}</span></button>`).join('')}</div>`;
@@ -198,7 +281,7 @@ async function flip() {
     if (!s.options) {
       const now = new Date();
       // The dates on the buttons are exactly the ones that get saved.
-      s.options = scheduler.repeat(progress.get(s.card.id) || createEmptyCard(now), now); s.options.now = now;
+      s.options = schedulerFor(s.card).repeat(progress.get(s.card.id) || createEmptyCard(now), now); s.options.now = now;
     }
     s.shown = !s.shown; draw(false);
     turn(-90, 0, 210, 'cubic-bezier(.2,.8,.2,1)');
@@ -210,7 +293,7 @@ async function rate(r) {
   const s = session; if (!s?.shown || saving || flipping) return;
   saving = true;
   const id = s.card.id, before = progress.get(id), metaBefore = structuredClone(meta), next = s.options[r];
-  rollDay();
+  rollDay(); countTime();
   if (!before) meta.newToday++;
   meta.doneToday++; if (!meta.firstUse) meta.firstUse = Date.now();
   try {
@@ -219,7 +302,8 @@ async function rate(r) {
       st('log').add({ id, rating: r, at: s.options.now, state: next.log.state }).onsuccess = e => out(e.target.result);
     });
     progress.set(id, next.card);
-    s.undo = { id, before, meta: metaBefore, key }; s.done++;
+    s.undo = { id, before, meta: metaBefore, key, tally: [s.fresh, s.reviews, s.recalled] }; s.done++;
+    if (!before) s.fresh++; else if (before.state === State.Review) { s.reviews++; if (r !== Rating.Again) s.recalled++; }
     advance(id);
   } catch (e) { meta = metaBefore; toast('Could not save that rating. Try again.'); }
   saving = false;
@@ -227,13 +311,14 @@ async function rate(r) {
 async function undo() {
   const s = session, u = s?.undo; if (!u || saving) return;
   saving = true;
-  const flags = meta.flags;
+  countTime();
+  const keep = { flags: meta.flags, timedToday: meta.timedToday };
   try {
     await write(st => {
       u.before ? st('cards').put(u.before, u.id) : st('cards').delete(u.id);
-      st('log').delete(u.key); st('meta').put({ ...u.meta, flags }, 'meta');
+      st('log').delete(u.key); st('meta').put({ ...u.meta, ...keep }, 'meta');
     });
-    meta = { ...u.meta, flags };
+    meta = { ...u.meta, ...keep }; [s.fresh, s.reviews, s.recalled] = u.tally;
     u.before ? progress.set(u.id, u.before) : progress.delete(u.id);
     s.undo = null; s.done--; s.card = byId.get(u.id); s.shown = false; s.options = null; draw(true);
   } catch (e) { toast('Could not undo. Try again.'); }
@@ -243,24 +328,31 @@ const saveMeta = () => write(st => st('meta').put(meta, 'meta')).catch(() => toa
 
 /* ---------- settings and backup ---------- */
 const PACES = [0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200];
-// Simulated with this app's own scheduler: by the second week, each unfamiliar
-// card a day means about 7 reviews a day. Each one you already know and rate Easy means up to 2.
+// Simulated with this app's own scheduler: each unfamiliar card a day means about 6 cards a day
+// by the second week and 9 after two months. Each one you already know and rate Easy means up to 2.
 function paceNote() {
   const n = meta.newPerDay, f = x => x.toLocaleString('en-AU');
   if (!n) return 'No new cards. You will only see cards that are due for review.';
-  const load = `If these are new to you, expect about ${f(n * 7)} reviews a day by the second week.`;
+  const load = `If these are new to you, expect about ${f(n * 6)} cards a day by the second week and ${f(n * 9)} after two months.`;
   if (n <= 20) return load;
   return `${load} This pace suits cards you already know and can rate Easy, which need up to ${f(n * 2)}. For unfamiliar characters, 10 to 20 a day is easier to keep up.`;
 }
 function settings() {
-  view = 'settings'; session = null;
+  keepTime(); view = 'settings'; session = null;
   const flags = Object.keys(meta.flags).map(id => byId.get(id)).filter(Boolean);
   const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never';
   app.innerHTML = `<div class="page">
     <header class="top"><h1>Settings</h1><button class="text-btn" data-go="home">Done</button></header>
     <section class="group"><h2>Study</h2>
       <div class="row"><span id="npd">New cards a day</span><span class="step" role="group" aria-labelledby="npd"><button data-step="down" aria-label="Fewer">−</button><output>${meta.newPerDay}</output><button data-step="up" aria-label="More">+</button></span></div>
-      <p id="pace" aria-live="polite">${paceNote()}</p></section>
+      <p id="pace" aria-live="polite">${paceNote()}</p>
+      <p>Timed practice ignores this number. It adds new cards for as long as you have time.</p></section>
+    <section class="group"><h2>How to rate</h2>
+      <div class="row"><b>Unknown</b><span class="val">You did not remember it</span></div>
+      <div class="row"><b>Hard</b><span class="val">You remembered with effort</span></div>
+      <div class="row"><b>Good</b><span class="val">You remembered it</span></div>
+      <div class="row"><b>Easy</b><span class="val">You knew it at once</span></div>
+      <p>If you forgot, always tap Unknown. Tapping Hard tells the app you remembered, so the card would come back too late.</p></section>
     <section class="group"><h2>Backup</h2>
       <button class="row" data-act="backup"><span class="link">Back up progress</span><span class="val">Last: ${last}</span></button>
       <button class="row" data-act="restore"><span class="link">Restore from a backup</span></button>
@@ -307,10 +399,11 @@ async function restore(file) {
 
 /* ---------- taps and keys ---------- */
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-go],[data-study],[data-level],[data-act],[data-rate],[data-step],[data-unflag]'); if (!b) return;
+  const b = e.target.closest('[data-go],[data-study],[data-timed],[data-level],[data-act],[data-rate],[data-step],[data-unflag]'); if (!b) return;
   const d = b.dataset;
   if (d.go) return d.go === 'home' ? home() : settings();
   if (d.study) return study(d.study);
+  if (d.timed) return study('all', Math.min(+d.timed, timeLeft() / MIN));
   if (d.level) { openLevel = openLevel === d.level ? null : d.level; const y = scrollY; home(); scrollTo(0, y); return; }
   if (d.rate) return rate(+d.rate);
   if (d.step) {
@@ -320,24 +413,31 @@ document.addEventListener('click', e => {
   }
   if (d.unflag) { delete meta.flags[d.unflag]; saveMeta(); return settings(); }
   const act = {
-    flip, undo, backup, say: () => say(session.card), sayword: () => say(session.card, 'word'), restore: () => $('#file').click(),
+    flip, undo, backup, say: () => say(session.card), sayword: () => say(session.card, 'word'), sayexample: () => say(session.card, 'example'), pause: () => pause(true), resume: () => pause(false), restore: () => $('#file').click(),
     flag: () => { const id = session.card.id; meta.flags[id] ? delete meta.flags[id] : meta.flags[id] = Date.now(); saveMeta(); draw(false); },
     copyflags: () => navigator.clipboard.writeText(Object.keys(meta.flags).map(id => byId.get(id)).filter(Boolean).map(c => `${c.zh} | ${c.py} | ${c.en}`).join('\n')).then(() => toast('Copied'), () => toast('Could not copy'))
   }[d.act]; act && act();
 });
 document.addEventListener('keydown', e => {
-  if (view !== 'study' || e.metaKey || e.ctrlKey) return;
+  if (view !== 'study' || e.metaKey || e.ctrlKey || session.clock?.paused) return;
   if (session.shown && e.key >= '1' && e.key <= '4') rate(+e.key);
   else if ((e.key === ' ' || e.key === 'Enter') && e.target === document.body) { e.preventDefault(); flip(); }
 });
 // Coming back the next day should show that day's cards.
-document.addEventListener('visibilitychange', () => { if (!document.hidden && db && view === 'home') home(); });
+document.addEventListener('visibilitychange', () => {
+  if (!db) return;
+  const t = session?.clock;
+  if (document.hidden) { if (t && view === 'study') { t.used = Math.min(t.total, t.used + (t.paused || !session.card ? 0 : Math.min(1000, performance.now() - t.last))); t.last = performance.now(); keepTime(); } }
+  else if (t) t.last = performance.now();
+  else if (view === 'home') home();
+});
+addEventListener('pagehide', () => { if (db) keepTime(); });
 
 /* ---------- start ---------- */
 function offlineStatus() {
   const set = t => { offlineNote = t; const el = $('#offline'); if (el) el.textContent = t; };
   if (!('serviceWorker' in navigator)) return set('This browser cannot save the app for offline use.');
-  if (!navigator.serviceWorker.controller) set('Saving the app for offline use (about 13 MB). Keep this open for a moment.');
+  if (!navigator.serviceWorker.controller) set('Saving the app for offline use (about 23 MB). Keep this open for a moment.');
   navigator.serviceWorker.ready.then(() => { if (offlineNote) { set('Saved. It now works with no internet.'); } });
 }
 function watchForUpdates() {
@@ -355,7 +455,7 @@ function watchForUpdates() {
 (async () => {
   try {
     [levels, db] = await Promise.all([Promise.all(LEVEL_FILES.map(f => fetch(f).then(r => r.json()))), openDb()]);
-    allCards().forEach(c => byId.set(c.id, c));
+    planOrder();
     progress = await readAll('cards');
     meta = { ...meta, ...(await readAll('meta')).get('meta') };
     offlineStatus(); home();

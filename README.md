@@ -4,7 +4,7 @@ HSK flashcards with spaced repetition. A personal study app that runs on an iPho
 
 - `index.html`, `styles.css`, `app.js`: the app
 - `cards/`: one file per HSK level, plus `niche.json` for words outside the syllabus
-- `audio/`: native recordings, packed into one file. [Audio-CMN](https://github.com/hugolpz/audio-cmn) by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+- `audio/`: native recordings, packed into two files (`clips` first, `more` added later). [Audio-CMN](https://github.com/hugolpz/audio-cmn) by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 - `sw.js`: saves the app on the phone for offline use. Change `VERSION` whenever a file changes
 - `fsrs.js`: [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs) 5.4.2, MIT licence (`fsrs-LICENSE.txt`)
 
