@@ -67,11 +67,13 @@ function planOrder() {
 }
 const examAhead = () => Date.now() < EXAM_OVER;
 function schedulerFor(c) {
+  if (c.t === 'listen') return schedulers[MEET];
   if (!c.exam) return schedulers[BEYOND];
   return schedulers[examAhead() && examCards.every(x => progress.has(x.id)) ? HOLD : MEET];
 }
 // A sentence is introduced on a later day than its character, so the two are spaced apart.
 function unlocked(c, main) {
+  if (c.t === 'listen') return !main || canRead(c);
   if (c.t === 'phrase') { const p = progress.get(c.of); return p?.state === State.Review && +p.last_review < +dayStart(); }
   // In main study an HSK word waits until you know its characters. Opening its deck shows it straight away.
   if (main && c.ex) return [...c.zh].every(x => { const k = byId.get('c-' + x); return !k || isKnown(k); });
@@ -79,7 +81,7 @@ function unlocked(c, main) {
 }
 function pile(cards, timed) {
   rollDay();
-  const now = Date.now(), end = dayEnd().getTime(), main = cards === studyOrder, learning = [], review = [], fresh = [];
+  const now = Date.now(), end = dayEnd().getTime(), main = cards === studyOrder || cards === listenOrder, learning = [], review = [], fresh = [];
   for (const c of cards) {
     const p = progress.get(c.id);
     if (!p) { if (unlocked(c, main)) fresh.push(c); }
@@ -90,7 +92,8 @@ function pile(cards, timed) {
   learning.sort(by);
   const first = examAhead() ? c => c.exam ? 0 : 1 : () => 0;      // if time is short, exam cards are reviewed first
   review.sort((a, b) => first(a) - first(b) || by(a, b));
-  const room = timed ? Infinity : Math.max(0, meta.newPerDay - meta.newToday);
+  // Listening has no daily limit: each session brings up to 10 new sentences, and you can start another.
+  const room = timed ? Infinity : cards.listen ? LISTEN_NEW - (session?.listen ? session.fresh : 0) : Math.max(0, meta.newPerDay - meta.newToday);
   return { now, learning, review, fresh: fresh.slice(0, room), total: learning.length + review.length + Math.min(room, fresh.length) };
 }
 function nextCard(cards, lastId, timed) {
@@ -99,7 +102,7 @@ function nextCard(cards, lastId, timed) {
   if (ready.length) return ready[0];
   // Exam cards: one new card for every four, even when reviews are waiting. Higher levels and
   // niche words: reviews first, so new cards never pile up on top of overdue ones.
-  const mix = p.fresh[0]?.exam && meta.doneToday % 4 === 3;
+  const mix = cards.listen ? session.done % 4 === 3 : p.fresh[0]?.exam && meta.doneToday % 4 === 3;
   if (p.fresh.length && (!p.review.length || mix)) return p.fresh[0];
   if (p.review.length) return p.review[0];
   // Nothing else left: bring a card you are still learning forward rather than make you wait.
@@ -119,32 +122,33 @@ function gap(due, now) {
 let toastTimer;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
 // Recordings by native speakers. They load once, then play with no internet.
-// Two packs, so adding recordings never means downloading the first pack again.
-let packs = [], clipIndex = {}, clipUrl;
-const player = new Audio();
+// Recordings come in packs, so adding more never means downloading the earlier ones again.
+// An index entry is [start, length, pack]: 0 and 1 are words, a name is a pack of sentences.
+const packs = {}; let clipIndex = {}, clipUrl;
+const player = new Audio(); player.preservesPitch = true;
 const getFile = (f, as) => fetch('audio/' + f).then(r => { if (!r.ok) throw 0; return r[as](); });
-const loadClips = () => Promise.all([
-  Promise.all([getFile('clips.json', 'json'), getFile('clips.bin', 'blob')]).then(([i, b]) => { packs[0] = b; clipIndex = { ...i, ...clipIndex }; }).catch(() => {}),
-  Promise.all([getFile('more.json', 'json'), getFile('more.bin', 'blob')]).then(([i, b]) => { packs[1] = b; clipIndex = { ...clipIndex, ...i }; }).catch(() => {})]);
-function playClip(key) {
+const loadClips = () => Promise.all([['clips', 0], ['more', 1]].map(([f, n]) =>
+  Promise.all([getFile(f + '.json', 'json'), getFile(f + '.bin', 'blob')]).then(([i, b]) => { packs[n] = b; clipIndex = { ...clipIndex, ...i }; }).catch(() => {})));
+function playClip(key, rate = 1) {
   const at = clipIndex[key], pack = at && packs[at[2] || 0]; if (!pack) return false;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   URL.revokeObjectURL(clipUrl); clipUrl = URL.createObjectURL(pack.slice(at[0], at[0] + at[1], 'audio/mpeg'));
-  player.src = clipUrl; player.play().catch(() => toast('Tap again to hear it'));
+  player.src = clipUrl; player.defaultPlaybackRate = player.playbackRate = rate; player.play().catch(() => toast('Tap again to hear it'));
   return true;
 }
-function speak(text) {               // the phone's own Chinese voice
+function speak(text, rate = 1) {     // the phone's own Chinese voice
   if (!('speechSynthesis' in window)) return toast('This browser has no Chinese voice');
   player.pause();
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-CN'; u.rate = 0.85;
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-CN'; u.rate = 0.85 * rate;
   const v = speechSynthesis.getVoices().find(v => /^zh[-_](CN|Hans)/i.test(v.lang)); if (v) u.voice = v;
   speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
-function say(c, what) {
+function say(c, what, rate) {
+  if (c.t === 'listen') return playClip('s-' + c.id.slice(2), rate) || speak(c.zh, rate);
   const k = c.id.slice(2);
-  if (what === 'example') return speak(c.ex[0]);
+  if (what === 'example') return playClip('s-' + c.id) || speak(c.ex[0]);
   if (c.t === 'word') return playClip('n-' + k) || speak(c.zh);
-  if (c.t !== 'char') return speak(c.zh);
+  if (c.t !== 'char') return playClip('s-' + c.id) || speak(c.zh);
   if (what === 'word') return playClip('w-' + k) || speak(c.w[0]);
   // Characters with no tone of their own, such as 么, are heard inside their word.
   return playClip('c-' + k) || playClip('w-' + k) || speak(c.w[0]);
@@ -153,7 +157,7 @@ const SPEAKER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 const GRID = '<svg viewBox="0 0 100 100" aria-hidden="true"><line x1="50" y1="0" x2="50" y2="100"/><line x1="0" y1="50" x2="100" y2="50"/></svg>';
 
 /* ---------- home ---------- */
-let view = 'home', openLevel, offlineNote = '';
+let view = 'home', tab = 'cards', openLevel, offlineNote = '';
 // Timed choices for today. Never more than 45 minutes a day in total.
 function timeLeft() { rollDay(); return Math.max(0, DAY_LIMIT - (meta.timedToday || 0)); }
 function timeChoices() {
@@ -162,7 +166,8 @@ function timeChoices() {
   return list;
 }
 function home() {
-  keepTime(); view = 'home'; session = null;
+  keepTime(); stopTrack(); view = 'home'; session = null;
+  if (tab === 'listen') return listenHome();
   if (openLevel === undefined) openLevel = (levels.find(l => l.decks.some(d => d.cards.some(c => !isKnown(c)))) || levels[0]).id;
   const p = pile(studyOrder);
   const parts = [];
@@ -172,6 +177,7 @@ function home() {
   const stale = seen && Date.now() - (meta.lastBackup || meta.firstUse) > 7 * DAY;
   app.innerHTML = `<div class="page">
     <header class="top"><h1>Bilingual</h1><button class="text-btn" data-go="settings">Settings</button></header>
+    ${tabs()}
     <section class="today">
       <p class="count">${p.total ? plural(p.total, 'card') + ' for today' : 'All done for today'}</p>
       <p class="detail">${p.total ? parts.join(', ') : `${plural(meta.doneToday, 'review')} finished. New cards arrive tomorrow.`}</p>
@@ -196,8 +202,8 @@ function home() {
 /* ---------- study ---------- */
 let session = null;
 function study(id, minutes) {
-  const cards = id === 'all' ? studyOrder : levels.flatMap(l => l.decks).find(d => d.id === id).cards;
-  view = 'study'; session = { cards, card: null, shown: false, done: 0, undo: null, fresh: 0, reviews: 0, recalled: 0 };
+  const cards = id === 'all' ? studyOrder : id === 'listen' ? listenOrder : id.startsWith('listen-') ? listenLevels[id.slice(7)] : levels.flatMap(l => l.decks).find(d => d.id === id).cards;
+  view = 'study'; session = { cards, card: null, shown: false, done: 0, undo: null, fresh: 0, reviews: 0, recalled: 0, listen: !!cards.listen, id };
   if (minutes) session.clock = { total: minutes * MIN, used: 0, saved: 0, last: performance.now(), paused: false };
   advance();
 }
@@ -205,6 +211,7 @@ function advance(lastId) {
   const s = session, t = s.clock;
   s.over = !!t && t.used >= t.total;
   s.card = s.over ? null : nextCard(s.cards, lastId, !!t); s.shown = false; s.options = null; draw(true);
+  if (s.listen && s.card) say(s.card);
 }
 
 /* ---------- timed practice ---------- */
@@ -241,7 +248,7 @@ function draw(entering) {
   if (!c) {
     if (t) keepTime();
     app.innerHTML = `<div class="study">${bar}${summary(s, p.review.length + p.learning.length)}
-      <div class="foot"><button class="primary" data-go="home">Back to decks</button><div class="tools"><button class="text-btn" data-act="undo" ${s.undo ? '' : 'hidden'}>Undo</button></div></div></div>`;
+      <div class="foot">${s.listen && moreToHear(s.cards) ? `<button class="primary" data-study="${s.id}">Listen to more</button>` : `<button class="primary" data-go="home">Back to ${s.listen ? 'listening' : 'decks'}</button>`}<div class="tools"><button class="text-btn" data-act="undo" ${s.undo ? '' : 'hidden'}>Undo</button></div></div></div>`;
     return;
   }
   if (t?.paused) {
@@ -249,9 +256,10 @@ function draw(entering) {
     $('.clock').disabled = true; return;
   }
   const speaker = (act, label) => `<button class="say" data-act="${act}" aria-label="${label}">${SPEAKER}</button>`;
-  const char = c.t === 'char';
+  const char = c.t === 'char', ear = c.t === 'listen';
   // Short words sit in a row of practice squares; longer sayings are set as a line of text.
-  const zh = char ? `<div class="square">${GRID}<b lang="zh-Hans">${c.zh}</b></div>`
+  const zh = ear && !s.shown ? `<div class="ear"><button class="play" data-act="say" aria-label="Hear it again">${SPEAKER}</button><p>Work out what it means, then flip.</p><button class="text-btn" data-act="sayslow">Slower</button></div>`
+    : char ? `<div class="square">${GRID}<b lang="zh-Hans">${c.zh}</b></div>`
     : c.t === 'word' && c.zh.length <= 4 ? `<div class="squares" lang="zh-Hans" role="img" aria-label="${c.zh}">${[...c.zh].map(x => `<div class="square">${GRID}<b>${x}</b></div>`).join('')}</div>`
     : `<p class="sentence" lang="zh-Hans">${c.zh}</p>`;
   const back = !s.shown ? '' : `<div class="answer">
@@ -294,8 +302,8 @@ async function rate(r) {
   saving = true;
   const id = s.card.id, before = progress.get(id), metaBefore = structuredClone(meta), next = s.options[r];
   rollDay(); countTime();
-  if (!before) meta.newToday++;
-  meta.doneToday++; if (!meta.firstUse) meta.firstUse = Date.now();
+  if (!s.listen) { if (!before) meta.newToday++; meta.doneToday++; }
+  if (!meta.firstUse) meta.firstUse = Date.now();
   try {
     const key = await write((st, out) => {
       st('cards').put(next.card, id); st('meta').put(meta, 'meta');
@@ -338,7 +346,7 @@ function paceNote() {
   return `${load} This pace suits cards you already know and can rate Easy, which need up to ${f(n * 2)}. For unfamiliar characters, 10 to 20 a day is easier to keep up.`;
 }
 function settings() {
-  keepTime(); view = 'settings'; session = null;
+  keepTime(); stopTrack(); view = 'settings'; session = null;
   const flags = Object.keys(meta.flags).map(id => byId.get(id)).filter(Boolean);
   const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never';
   app.innerHTML = `<div class="page">
@@ -359,7 +367,7 @@ function settings() {
       <p>Your progress lives only on this phone. Deleting the app, or clearing Safari's website data, can erase it. A backup saved to Files brings it back.</p></section>
     <section class="group"><h2>Reported cards</h2>
       ${flags.length ? flags.map(c => `<div class="row flagged"><span lang="zh-Hans">${c.zh}</span><button class="text-btn" data-unflag="${c.id}">Remove</button></div>`).join('') + '<button class="row" data-act="copyflags"><span class="link">Copy the list</span></button>' : '<p>None yet. Tap "Report a mistake" on any card that looks wrong.</p>'}</section>
-    <section class="group"><h2>Sources</h2><p>Characters, words and levels follow the official HSK 3.0 syllabus. Niche words are extras from outside it. Scheduling uses the open-source FSRS method (ts-fsrs, MIT licence). Meanings and sentences were written for this app.</p><p>Character and word recordings: <a href="https://github.com/hugolpz/audio-cmn">Audio-CMN</a> by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Sentences, and words with no recording, use this phone's own Chinese voice.</p></section>
+    <section class="group"><h2>Sources</h2><p>Characters, words and levels follow the official HSK 3.0 syllabus. Niche words are extras from outside it. Scheduling uses the open-source FSRS method (ts-fsrs, MIT licence). Meanings and sentences were written for this app.</p><p>Character and word recordings: <a href="https://github.com/hugolpz/audio-cmn">Audio-CMN</a> by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Words with no recording, and HSK 5 and niche sentences, use this phone's own Chinese voice.</p><p>HSK 1 to 4 sentences and all listening recordings are computer voices made with <a href="https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh">Kokoro</a> (Apache 2.0). Each one was checked by two speech recognisers.</p></section>
     <input type="file" accept=".json,application/json" hidden id="file"></div>`;
   $('#file').onchange = e => { const f = e.target.files[0]; if (f) restore(f); };
   scrollTo(0, 0);
@@ -399,8 +407,9 @@ async function restore(file) {
 
 /* ---------- taps and keys ---------- */
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-go],[data-study],[data-timed],[data-level],[data-act],[data-rate],[data-step],[data-unflag]'); if (!b) return;
+  const b = e.target.closest('[data-go],[data-study],[data-timed],[data-tab],[data-rec],[data-exam],[data-l],[data-level],[data-act],[data-rate],[data-step],[data-unflag]'); if (!b) return;
   const d = b.dataset;
+  if (listenTap(d, b)) return;
   if (d.go) return d.go === 'home' ? home() : settings();
   if (d.study) return study(d.study);
   if (d.timed) return study('all', Math.min(+d.timed, timeLeft() / MIN));
@@ -413,7 +422,7 @@ document.addEventListener('click', e => {
   }
   if (d.unflag) { delete meta.flags[d.unflag]; saveMeta(); return settings(); }
   const act = {
-    flip, undo, backup, say: () => say(session.card), sayword: () => say(session.card, 'word'), sayexample: () => say(session.card, 'example'), pause: () => pause(true), resume: () => pause(false), restore: () => $('#file').click(),
+    flip, undo, backup, say: () => say(session.card), sayword: () => say(session.card, 'word'), sayexample: () => say(session.card, 'example'), sayslow: () => say(session.card, '', 0.75), pause: () => pause(true), resume: () => pause(false), restore: () => $('#file').click(),
     flag: () => { const id = session.card.id; meta.flags[id] ? delete meta.flags[id] : meta.flags[id] = Date.now(); saveMeta(); draw(false); },
     copyflags: () => navigator.clipboard.writeText(Object.keys(meta.flags).map(id => byId.get(id)).filter(Boolean).map(c => `${c.zh} | ${c.py} | ${c.en}`).join('\n')).then(() => toast('Copied'), () => toast('Could not copy'))
   }[d.act]; act && act();
@@ -455,7 +464,7 @@ function watchForUpdates() {
 (async () => {
   try {
     [levels, db] = await Promise.all([Promise.all(LEVEL_FILES.map(f => fetch(f).then(r => r.json()))), openDb()]);
-    planOrder();
+    planOrder(); planListening();
     progress = await readAll('cards');
     meta = { ...meta, ...(await readAll('meta')).get('meta') };
     offlineStatus(); home();
@@ -465,5 +474,6 @@ function watchForUpdates() {
     console.error(e);
   }
   watchForUpdates();
-  navigator.serviceWorker?.controller ? loadClips() : navigator.serviceWorker?.ready.then(loadClips) ?? loadClips();
+  const sounds = () => Promise.all([loadClips(), loadSentences()]);
+  navigator.serviceWorker?.controller ? sounds() : navigator.serviceWorker?.ready.then(sounds) ?? sounds();
 })();

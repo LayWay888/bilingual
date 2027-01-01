@@ -1,12 +1,13 @@
 // Saves the whole app on the phone so it opens with no internet.
 // Change VERSION whenever any file changes, so phones pick up the update.
-const VERSION = '2026-12-31.1';
+const VERSION = '2027-01-01.1';
 const CACHE = 'bilingual-' + VERSION;
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'fsrs.js', 'manifest.webmanifest',
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'listen.js', 'listen.json', 'sentences.json', 'fsrs.js', 'manifest.webmanifest',
   'cards/hsk1.json', 'cards/hsk2.json', 'cards/hsk3.json', 'cards/hsk4.json', 'cards/hsk5.json', 'cards/niche.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 // The recordings are large and rarely change, so they are kept separately and only
 // downloaded again when AUDIO_VERSION changes. A new file in SOUNDS is fetched on its own.
+// The listening packs are bigger still, so listen.js saves them into the same cache when asked.
 const AUDIO_VERSION = 1, AUDIO = 'bilingual-audio-' + AUDIO_VERSION;
 const SOUNDS = ['audio/clips.json', 'audio/clips.bin', 'audio/more.json', 'audio/more.bin'];
 const fill = async (name, files) => (await caches.open(name)).addAll(files.map(f => new Request(f, { cache: 'reload' })));
