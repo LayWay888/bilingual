@@ -190,3 +190,28 @@ button { background: none; border: 0; padding: 0; text-align: left; cursor: poin
 .line { display: block; width: 100%; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .line span { display: block; margin-top: 2px; } .line .zh { font-size: 21px; line-height: 1.5; } .line.now .zh { color: var(--green); }
 .center { text-align: center; margin-top: 4px; }
+
+/* progress */
+.goal { height: 8px; border-radius: 4px; background: var(--line); margin-top: 18px; overflow: hidden; }
+.goal i { display: block; height: 100%; background: var(--green); transform-origin: left; transition: transform .4s var(--ease); }
+.progress h2 { font-size: 21px; letter-spacing: -.01em; }
+.progress h3 { font-size: 17px; font-weight: 600; }
+.month { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.month button { width: 44px; height: 44px; display: grid; place-items: center; margin: 0 -8px; } .month svg { width: 24px; height: 24px; }
+.month .next svg { transform: scaleX(-1); } .month button:disabled { opacity: .2; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); justify-items: center; row-gap: 4px; }
+.cal span { color: var(--soft); font-size: 14px; line-height: 30px; }
+.cal button { width: 44px; height: 44px; max-width: 100%; border-radius: 50%; display: grid; place-items: center; border: 2.5px solid transparent; font-variant-numeric: tabular-nums; transition: background .15s; }
+.cal button:disabled { color: var(--soft); opacity: .45; }
+.cal .is-today { font-weight: 700; }
+.cal .on { background: var(--press); }
+.cal .met { border-color: var(--green); }
+.cap { font-size: 15px; margin-top: 10px; }
+.dayinfo { margin: 20px 0 0; padding: 18px 0 4px; border-top: 1px solid var(--line); }
+.dayinfo > p { color: var(--soft); }
+.progress dl { margin-top: 10px; } .progress dl div { display: flex; justify-content: space-between; padding: 9px 0; }
+.progress dd { font-variant-numeric: tabular-nums; font-weight: 600; } .progress dd small { display: inline-block; width: 52px; text-align: right; color: var(--soft); font-size: inherit; font-weight: 400; }
+.head2 { margin-top: 44px; } .split { margin-top: 20px; } .split h3 { display: flex; justify-content: space-between; } .split h3 span { font-variant-numeric: tabular-nums; }
+.share { display: flex; gap: 2px; height: 14px; margin-top: 10px; border-radius: 7px; overflow: hidden; background: var(--line); }
+.share i { flex: 0 1 0; background: var(--ink); } .share .l { background: var(--green); }
+.kc::before, .kl::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 9px; background: var(--ink); } .kl::before { background: var(--green); }

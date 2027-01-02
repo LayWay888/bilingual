@@ -3,7 +3,7 @@
 const LISTEN_NEW = 10, AUDIO_CACHE = 'bilingual-audio-1', EXAM_SIZE = 8;
 let recordings = null, sentenceInfo = null, openListen;      // listen.json and the sentence index
 let listenOrder = [], listenLevels = {};
-const tabs = () => `<nav class="tabs" aria-label="Sections">${[['cards', 'Flashcards'], ['listen', 'Listening']].map(([k, n]) =>
+const tabs = () => `<nav class="tabs" aria-label="Sections">${[['cards', 'Flashcards'], ['listen', 'Listening'], ['progress', 'Progress']].map(([k, n]) =>
   `<button data-tab="${k}" ${tab === k ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
 
 /* ---------- listen-first sentences ---------- */

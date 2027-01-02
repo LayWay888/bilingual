@@ -166,7 +166,8 @@ function timeChoices() {
   return list;
 }
 function home() {
-  keepTime(); stopTrack(); view = 'home'; session = null;
+  bank(); keepTime(); stopTrack(); view = 'home'; session = null;
+  if (tab === 'progress') return progressHome();
   if (tab === 'listen') return listenHome();
   if (openLevel === undefined) openLevel = (levels.find(l => l.decks.some(d => d.cards.some(c => !isKnown(c)))) || levels[0]).id;
   const p = pile(studyOrder);
@@ -346,7 +347,7 @@ function paceNote() {
   return `${load} This pace suits cards you already know and can rate Easy, which need up to ${f(n * 2)}. For unfamiliar characters, 10 to 20 a day is easier to keep up.`;
 }
 function settings() {
-  keepTime(); stopTrack(); view = 'settings'; session = null;
+  bank(); keepTime(); stopTrack(); view = 'settings'; session = null;
   const flags = Object.keys(meta.flags).map(id => byId.get(id)).filter(Boolean);
   const last = meta.lastBackup ? new Date(meta.lastBackup).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never';
   app.innerHTML = `<div class="page">
@@ -373,8 +374,9 @@ function settings() {
   scrollTo(0, 0);
 }
 async function backup() {
+  bank();
   const log = [...(await readAll('log')).values()];
-  const data = { app: 'bilingual', version: 1, savedAt: new Date(), meta, cards: Object.fromEntries(progress), log };
+  const data = { app: 'bilingual', version: 1, savedAt: new Date(), meta, days, cards: Object.fromEntries(progress), log };
   const d = new Date(), name = `Bilingual backup ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
   const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
   try {
@@ -401,15 +403,15 @@ async function restore(file) {
       cards.forEach(([k, c]) => st('cards').put(c, k));
       (d.log || []).forEach(l => st('log').add({ ...l, at: new Date(l.at) })); st('meta').put(m, 'meta');
     });
-    progress = new Map(cards); meta = m; toast(`Restored ${plural(n, 'card')}`); home();
+    progress = new Map(cards); meta = m; mergeDays(d.days); toast(`Restored ${plural(n, 'card')}`); home();
   } catch (e) { toast('The restore did not finish. Nothing was changed.'); }
 }
 
 /* ---------- taps and keys ---------- */
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-go],[data-study],[data-timed],[data-tab],[data-rec],[data-exam],[data-l],[data-level],[data-act],[data-rate],[data-step],[data-unflag]'); if (!b) return;
+  const b = e.target.closest('[data-go],[data-study],[data-timed],[data-tab],[data-rec],[data-exam],[data-l],[data-day],[data-level],[data-act],[data-rate],[data-step],[data-unflag]'); if (!b) return;
   const d = b.dataset;
-  if (listenTap(d, b)) return;
+  if (progressTap(d) || listenTap(d, b)) return;
   if (d.go) return d.go === 'home' ? home() : settings();
   if (d.study) return study(d.study);
   if (d.timed) return study('all', Math.min(+d.timed, timeLeft() / MIN));
@@ -467,6 +469,7 @@ function watchForUpdates() {
     planOrder(); planListening();
     progress = await readAll('cards');
     meta = { ...meta, ...(await readAll('meta')).get('meta') };
+    await loadDays();
     offlineStatus(); home();
     navigator.storage?.persist?.();    // ask the phone not to clear this data by itself
   } catch (e) {
@@ -474,6 +477,6 @@ function watchForUpdates() {
     console.error(e);
   }
   watchForUpdates();
-  const sounds = () => Promise.all([loadClips(), loadSentences()]);
+  const sounds = () => Promise.all([loadClips(), loadSentences().then(estimatePast)]);
   navigator.serviceWorker?.controller ? sounds() : navigator.serviceWorker?.ready.then(sounds) ?? sounds();
 })();
