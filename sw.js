@@ -1,8 +1,8 @@
 // Saves the whole app on the phone so it opens with no internet.
 // Change VERSION whenever any file changes, so phones pick up the update.
-const VERSION = '2027-01-02.3';
+const VERSION = '2027-01-02.4';
 const CACHE = 'bilingual-' + VERSION;
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'listen.js', 'progress.js', 'listen.json', 'sentences.json', 'audio/higher.json', 'audio/highest.json', 'fsrs.js', 'manifest.webmanifest',
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'listen.js', 'progress.js', 'listen.json', 'sentences.json', 'audio/higher.json', 'audio/highest.json', 'fsrs.js', 'gaps.js', 'manifest.webmanifest',
   'cards/hsk1.json', 'cards/hsk2.json', 'cards/hsk3.json', 'cards/hsk4.json', 'cards/hsk5.json', 'cards/hsk6.json', 'cards/hsk7.json', 'cards/niche.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 // The recordings are large and rarely change, so they are kept separately and only

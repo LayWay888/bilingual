@@ -8,6 +8,7 @@ HSK flashcards with spaced repetition. A personal study app that runs on an iPho
 - `listen.js`, `listen.json`, `sentences.json`: the Listening section. Its audio is `audio/listen*.bin` and `audio/sentences*.bin`, computer voices made with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) (Apache 2.0)
 - `progress.js`: study time, streak and calendar
 - `sw.js`: saves the app on the phone for offline use. Change `VERSION` whenever a file changes
+- `gaps.js`: when each card comes back, built on FSRS
 - `fsrs.js`: [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs) 5.4.2, MIT licence (`fsrs-LICENSE.txt`)
 
 Study progress is stored on the phone, never here.

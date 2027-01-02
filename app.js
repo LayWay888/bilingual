@@ -1,16 +1,12 @@
 'use strict';
 /* Bilingual: HSK flashcards. Everything runs and is saved on this device. */
-const { fsrs, createEmptyCard, Rating, State } = window.FSRS;
+const { createEmptyCard, Rating, State } = window.FSRS;
 const LEVEL_FILES = ['hsk1', 'hsk2', 'hsk3', 'hsk4', 'hsk5', 'hsk6', 'hsk7', 'niche'].map(n => `cards/${n}.json`);
 const DAY = 864e5;
 const NEW_DAY_HOUR = 4;               // a study day starts at 4 am, not midnight
-// The exam covers HSK 1 to 4. Chosen by simulating the time up to the exam at 15 to 45 minutes a day,
-// for typical and slower learners: aim to remember 90% while there are still new exam cards to meet,
-// then 95% to hold on to them all. Higher levels are open-ended, where 85% teaches the most.
+// The exam covers HSK 1 to 4. gaps.js decides when each card comes back.
 const EXAM = ['hsk1', 'hsk2', 'hsk3', 'hsk4'], EXAM_OVER = new Date(2027, 11, 12);
-const MEET = 0.9, HOLD = 0.95, BEYOND = 0.85;
-const schedulers = Object.fromEntries([MEET, HOLD, BEYOND].map(t => [t, fsrs({
-  request_retention: t, maximum_interval: 365, enable_fuzz: true, learning_steps: ['10m'], relearning_steps: ['10m'] })]));
+const GAP_RULES = 2;                  // raised when the rules change, so saved dates are brought into line once
 const MIN = 6e4, TIMES = [15, 30, 45], DAY_LIMIT = 45 * MIN;   // timed practice
 const RATES = [
   { r: Rating.Again, name: 'Unknown' }, { r: Rating.Hard, name: 'Hard' },
@@ -66,10 +62,14 @@ function planOrder() {
   examCards = studyOrder.filter(c => c.exam);
 }
 const examAhead = () => Date.now() < EXAM_OVER;
-function schedulerFor(c) {
-  if (c.t === 'listen') return schedulers[MEET];
-  if (!c.exam) return schedulers[BEYOND];
-  return schedulers[examAhead() && examCards.every(x => progress.has(x.id)) ? HOLD : MEET];
+const stage = c => !examAhead() || !(c.exam || c.t === 'listen') ? 'other' : c.exam && examCards.every(x => progress.has(x.id)) ? 'hold' : 'exam';
+async function alignGaps() {
+  if (meta.gapRules === GAP_RULES) return;
+  const m = { ...meta, gapRules: GAP_RULES }, last = new Map();
+  for (const l of (await readAll('log')).values()) last.set(l.id, l.rating);
+  const moved = window.Gaps.bringForward(progress, last, id => { const c = byId.get(id); return c ? stage(c) : 'other'; }, new Date());
+  await write(st => { moved.forEach(([id, p]) => st('cards').put(p, id)); st('meta').put(m, 'meta'); });
+  moved.forEach(([id, p]) => progress.set(id, p)); meta = m;
 }
 // A sentence is introduced on a later day than its character, so the two are spaced apart.
 function unlocked(c, main) {
@@ -314,7 +314,7 @@ async function flip() {
     if (!s.options) {
       const now = new Date();
       // The dates on the buttons are exactly the ones that get saved.
-      s.options = schedulerFor(s.card).repeat(progress.get(s.card.id) || createEmptyCard(now), now); s.options.now = now;
+      s.options = window.Gaps.options(progress.get(s.card.id) || createEmptyCard(now), now, stage(s.card)); s.options.now = now;
     }
     s.shown = !s.shown; draw(false);
     turn(-90, 0, 210, 'cubic-bezier(.2,.8,.2,1)');
@@ -362,13 +362,13 @@ const saveMeta = () => write(st => st('meta').put(meta, 'meta')).catch(() => toa
 /* ---------- settings and backup ---------- */
 const PACES = [0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200];
 // Simulated with this app's own scheduler: each unfamiliar card a day means about 6 cards a day
-// by the second week and 9 after two months. Each one you already know and rate Easy means up to 2.
+// by the second week and 15 after two months. Each one you already know and rate Easy means up to 6.
 function paceNote() {
   const n = meta.newPerDay, f = x => x.toLocaleString('en-AU');
   if (!n) return 'No new cards. You will only see cards that are due for review.';
-  const load = `If these are new to you, expect about ${f(n * 6)} cards a day by the second week and ${f(n * 9)} after two months.`;
+  const load = `If these are new to you, expect about ${f(n * 6)} cards a day by the second week and ${f(n * 15)} after two months.`;
   if (n <= 20) return load;
-  return `${load} This pace suits cards you already know and can rate Easy, which need up to ${f(n * 2)}. For unfamiliar characters, 10 to 20 a day is easier to keep up.`;
+  return `${load} This pace suits cards you already know and can rate Easy, which need up to ${f(n * 6)}. For unfamiliar characters, 10 to 20 a day is easier to keep up.`;
 }
 function settings(stay) {
   bank(); keepTime(); stopTrack(); view = 'settings'; session = null;
@@ -382,10 +382,10 @@ function settings(stay) {
       <p>Timed practice ignores this number. It adds new cards for as long as you have time.</p></section>
     <section class="group"><h2>How to rate</h2>
       <div class="row"><b>Unknown</b><span class="val">You did not remember it</span></div>
-      <div class="row"><b>Hard</b><span class="val">You remembered with effort</span></div>
+      <div class="row"><b>Hard</b><span class="val">You half forgot it, or struggled</span></div>
       <div class="row"><b>Good</b><span class="val">You remembered it</span></div>
       <div class="row"><b>Easy</b><span class="val">You knew it at once</span></div>
-      <p>If you forgot, always tap Unknown. Tapping Hard tells the app you remembered, so the card would come back too late.</p></section>
+      <p>Hard brings a card back the next day, however well you knew it before. Its gaps then build up again. Use Unknown when the answer feels new, and you will see it again in 10 minutes.</p></section>
     <section class="group"><h2>Backup</h2>
       <button class="row" data-act="backup"><span class="link">Back up progress</span><span class="val">Last: ${last}</span></button>
       <button class="row" data-act="restore"><span class="link">Restore from a backup</span></button>
@@ -423,14 +423,14 @@ async function restore(file) {
   const fix = c => ({ ...c, due: new Date(c.due), ...(c.last_review ? { last_review: new Date(c.last_review) } : {}) });
   const cards = Object.entries(d.cards).map(([k, c]) => [k, fix(c)]);
   if (cards.some(([, c]) => isNaN(c.due))) return toast('That backup is damaged');
-  const m = { ...meta, ...d.meta };
+  const m = { ...meta, gapRules: 0, ...d.meta };
   try {
     await write(st => {
       ['cards', 'log'].forEach(x => st(x).clear());
       cards.forEach(([k, c]) => st('cards').put(c, k));
       (d.log || []).forEach(l => st('log').add({ ...l, at: new Date(l.at) })); st('meta').put(m, 'meta');
     });
-    progress = new Map(cards); meta = m; mergeDays(d.days); toast(`Restored ${plural(n, 'card')}`); home();
+    progress = new Map(cards); meta = m; mergeDays(d.days); await alignGaps().catch(() => {}); toast(`Restored ${plural(n, 'card')}`); home();
   } catch (e) { toast('The restore did not finish. Nothing was changed.'); }
 }
 
@@ -497,7 +497,7 @@ function watchForUpdates() {
     planOrder(); planListening();
     progress = await readAll('cards');
     meta = { ...meta, ...(await readAll('meta')).get('meta') };
-    await loadDays();
+    await loadDays(); await alignGaps().catch(e => console.error(e));
     offlineStatus(); home();
     navigator.storage?.persist?.();    // ask the phone not to clear this data by itself
   } catch (e) {
