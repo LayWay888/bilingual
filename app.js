@@ -1,7 +1,7 @@
 'use strict';
 /* Bilingual: HSK flashcards. Everything runs and is saved on this device. */
 const { fsrs, createEmptyCard, Rating, State } = window.FSRS;
-const LEVEL_FILES = ['hsk1', 'hsk2', 'hsk3', 'hsk4', 'hsk5', 'niche'].map(n => `cards/${n}.json`);
+const LEVEL_FILES = ['hsk1', 'hsk2', 'hsk3', 'hsk4', 'hsk5', 'hsk6', 'niche'].map(n => `cards/${n}.json`);
 const DAY = 864e5;
 const NEW_DAY_HOUR = 4;               // a study day starts at 4 am, not midnight
 // The exam covers HSK 1 to 4. Chosen by simulating the time up to the exam at 15 to 45 minutes a day,
@@ -123,11 +123,11 @@ let toastTimer;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
 // Recordings by native speakers. They load once, then play with no internet.
 // Recordings come in packs, so adding more never means downloading the earlier ones again.
-// An index entry is [start, length, pack]: 0 and 1 are words, a name is a pack of sentences.
+// An index entry is [start, length, pack]: 0 to 2 are words, a name is a pack of sentences.
 const packs = {}; let clipIndex = {}, clipUrl;
 const player = new Audio(); player.preservesPitch = true;
 const getFile = (f, as) => fetch('audio/' + f).then(r => { if (!r.ok) throw 0; return r[as](); });
-const loadClips = () => Promise.all([['clips', 0], ['more', 1]].map(([f, n]) =>
+const loadClips = () => Promise.all([['clips', 0], ['more', 1], ['higher', 2]].map(([f, n]) =>
   Promise.all([getFile(f + '.json', 'json'), getFile(f + '.bin', 'blob')]).then(([i, b]) => { packs[n] = b; clipIndex = { ...clipIndex, ...i }; }).catch(() => {})));
 function playClip(key, rate = 1) {
   const at = clipIndex[key], pack = at && packs[at[2] || 0]; if (!pack) return false;
@@ -368,7 +368,7 @@ function settings() {
       <p>Your progress lives only on this phone. Deleting the app, or clearing Safari's website data, can erase it. A backup saved to Files brings it back.</p></section>
     <section class="group"><h2>Reported cards</h2>
       ${flags.length ? flags.map(c => `<div class="row flagged"><span lang="zh-Hans">${c.zh}</span><button class="text-btn" data-unflag="${c.id}">Remove</button></div>`).join('') + '<button class="row" data-act="copyflags"><span class="link">Copy the list</span></button>' : '<p>None yet. Tap "Report a mistake" on any card that looks wrong.</p>'}</section>
-    <section class="group"><h2>Sources</h2><p>Characters, words and levels follow the official HSK 3.0 syllabus. Niche words are extras from outside it. Scheduling uses the open-source FSRS method (ts-fsrs, MIT licence). Meanings and sentences were written for this app.</p><p>Character and word recordings: <a href="https://github.com/hugolpz/audio-cmn">Audio-CMN</a> by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Words with no recording, and HSK 5 and niche sentences, use this phone's own Chinese voice.</p><p>HSK 1 to 4 sentences and all listening recordings are computer voices made with <a href="https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh">Kokoro</a> (Apache 2.0). Each one was checked by two speech recognisers.</p></section>
+    <section class="group"><h2>Sources</h2><p>Characters, words and levels follow the official HSK 3.0 syllabus. Niche words are extras from outside it. Scheduling uses the open-source FSRS method (ts-fsrs, MIT licence). Meanings and sentences were written for this app.</p><p>Character and word recordings: <a href="https://github.com/hugolpz/audio-cmn">Audio-CMN</a> by Chen Wang, Yue Tan, Nicolas Vion and Hugo Lopez, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Words with no recording, and HSK 5, HSK 6 and niche sentences, use this phone's own Chinese voice.</p><p>HSK 1 to 4 sentences and all listening recordings are computer voices made with <a href="https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh">Kokoro</a> (Apache 2.0). Each one was checked by two speech recognisers.</p></section>
     <input type="file" accept=".json,application/json" hidden id="file"></div>`;
   $('#file').onchange = e => { const f = e.target.files[0]; if (f) restore(f); };
   scrollTo(0, 0);

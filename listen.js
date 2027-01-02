@@ -23,7 +23,7 @@ const canRead = c => [...c.zh].every(x => { const k = byId.get('c-' + x); return
 const moreToHear = cards => cards.some(c => !progress.has(c.id) && unlocked(c, cards === listenOrder));
 
 /* ---------- audio files ---------- */
-const bigFiles = () => [...new Set([...Object.values(sentenceInfo?.packs || {}), ...(recordings?.levels || []).map(l => l.pack)])];
+const bigFiles = () => [...new Set([...Object.values(sentenceInfo?.packs || {}), ...(recordings?.levels || []).flatMap(l => [l.pack, ...l.tasks.flatMap(t => t.pack || [])])])];
 const mb = files => Math.round(files.reduce((n, f) => n + ((sentenceInfo?.sizes[f] || recordings?.sizes[f]) || 0), 0) / 1e6);
 const cached = async f => { try { return await (await caches.open(AUDIO_CACHE)).match('audio/' + f); } catch (e) { return null; } };
 const asked = {};
@@ -102,7 +102,7 @@ async function openRec(id, { exam = null, picks = null } = {}) {
   const r = rec = { l, t, exam, picks: picks || t.q.map(() => null), done: !!picks, ready: false, over: false, want: false };
   drawRec(); scrollTo(0, 0);
   try {
-    const pack = await getPack(l.pack); if (rec !== r) return;
+    const pack = await getPack(t.pack || l.pack); if (rec !== r) return;
     URL.revokeObjectURL(trackUrl); trackUrl = URL.createObjectURL(pack.slice(t.at[0], t.at[0] + t.at[1], 'audio/mpeg'));
     track.src = trackUrl; track.defaultPlaybackRate = track.playbackRate = exam ? 1 : SPEEDS[speed][0];
     r.ready = true; if (r.want) go(); recTick();
@@ -156,7 +156,7 @@ function startExam(levelId) {
   track.pause(); rec = { exam }; view = 'listen';
   app.innerHTML = `<div class="page listen"><div class="bar"><button class="text-btn" data-act="closerec">Close</button><span class="left">${esc(l.name)}</span></div><h1>Exam practice</h1>
     <p class="lead">${queue.length} recordings and ${n} questions. Each recording plays once, at normal speed, and you cannot pause it. Read the questions while you listen.</p><button class="primary" data-act="beginexam">Start</button></div>`;
-  scrollTo(0, 0); getPack(l.pack).catch(() => {});
+  scrollTo(0, 0); new Set(queue.map(id => findTask(id)[1].pack || l.pack)).forEach(f => getPack(f).catch(() => {}));
 }
 function examResult(exam) {
   track.pause(); view = 'listen'; rec = { exam, results: true };
